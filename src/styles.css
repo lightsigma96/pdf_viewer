@@ -114,3 +114,27 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   .reader-bar { padding: 0 10px; }
   .reader-bar > strong { max-width: 38%; }
 }
+
+
+/* Touch devices open an annotation with a tap. Keep its editor in a
+   viewport-level sheet so it remains usable on narrow Android screens. */
+.touch-device .note-popup {
+  position: fixed;
+  left: 12px !important;
+  right: 12px !important;
+  top: auto !important;
+  bottom: 44px;
+  width: auto;
+  max-width: none;
+  max-height: min(45dvh, 360px);
+  overflow-y: auto;
+  z-index: 40;
+}
+
+.touch-device .note-popup textarea {
+  font-size: 16px;
+}
+
+.touch-device .page-shell {
+  -webkit-tap-highlight-color: transparent;
+}
