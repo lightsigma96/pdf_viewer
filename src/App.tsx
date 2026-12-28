@@ -45,6 +45,29 @@ export default function App() {
     return () => pointerQuery.removeEventListener?.('change', updateInputMode);
   }, []);
 
+  useEffect(() => {
+    // Keep the PDF toolbar directly below the app header, including when
+    // the header wraps to two rows on narrow mobile screens.
+    const header = document.querySelector('.topbar');
+    if (!header) return;
+
+    const updateHeaderHeight = () => {
+      document.documentElement.style.setProperty(
+        '--topbar-height',
+        header.getBoundingClientRect().height + 'px',
+      );
+    };
+
+    const observer = new ResizeObserver(updateHeaderHeight);
+    observer.observe(header);
+    updateHeaderHeight();
+
+    return () => {
+      observer.disconnect();
+      document.documentElement.style.removeProperty('--topbar-height');
+    };
+  }, []);
+
   const openLocal = async (file?: File) => {
     if (!file) return;
     if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
