@@ -162,7 +162,7 @@ async function writeJson(accessToken: string, folderId: string, name: string, va
     '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata),
     '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(value),
     '--' + boundary + '--', '',
-  ].join('\\r\\n');
+  ].join('\r\n');
   await driveRequest<unknown>(accessToken, UPLOAD_API + '/files?uploadType=multipart', {
     method: 'POST',
     headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
