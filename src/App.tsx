@@ -1,0 +1,264 @@
+import { useState } from 'react';
+import { Document, Page, pdfjs } from 'react-pdf';
+import { BookOpen, ChevronLeft, ChevronRight, Cloud, FileUp, Highlighter, MessageSquare, Save, X } from 'lucide-react';
+import {
+  connectGoogle, getDrivePdf, loadAnnotations, pickPdfFromDrive, saveAnnotations,
+} from './lib/googleDrive';
+import type { Annotation, AnchorRect } from './types';
+import 'react-pdf/dist/Page/TextLayer.css';
+
+pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
+
+type OpenDocument = { id: string; name: string; file: File | { data: Uint8Array }; drive: boolean };
+type Selection = { page: number; text: string; rects: AnchorRect[]; x: number; y: number };
+
+const id = () => crypto.randomUUID();
+const clamp = (n: number) => Math.min(1, Math.max(0, n));
+
+export default function App() {
+  const [doc, setDoc] = useState<OpenDocument | null>(null);
+  const [pageCount, setPageCount] = useState(0);
+  const [page, setPage] = useState(1);
+  const [zoom, setZoom] = useState(760);
+  const [token, setToken] = useState<string | null>(null);
+  const [annotations, setAnnotations] = useState<Annotation[]>([]);
+  const [selection, setSelection] = useState<Selection | null>(null);
+  const [noteText, setNoteText] = useState('');
+  const [noteOpen, setNoteOpen] = useState(false);
+  const [activeNote, setActiveNote] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('Ready');
+  const [error, setError] = useState('');
+  const [query, setQuery] = useState('');
+
+  const openLocal = async (file?: File) => {
+    if (!file) return;
+    if (file.type !== 'application/pdf' && !file.name.toLowerCase().endsWith('.pdf')) {
+      setError('This version currently supports PDF files.');
+      return;
+    }
+    setDoc({ id: 'local-' + id(), name: file.name, file, drive: false });
+    setAnnotations([]);
+    setSelection(null);
+    setActiveNote(null);
+    setPage(1);
+    setStatus('Local PDF');
+  };
+
+  const connect = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const value = await connectGoogle();
+      setToken(value);
+      setStatus('Google Drive connected');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not connect to Google Drive.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openDrive = async () => {
+    if (!token) {
+      await connect();
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const picked = await pickPdfFromDrive(token);
+      if (!picked) return;
+      const [bytes, saved] = await Promise.all([
+        getDrivePdf(token, picked.id),
+        loadAnnotations(token, picked.id),
+      ]);
+      setDoc({ id: picked.id, name: picked.name, file: { data: bytes }, drive: true });
+      setAnnotations(saved);
+      setSelection(null);
+      setActiveNote(null);
+      setPage(1);
+      setStatus('Opened from Google Drive');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open the Drive PDF.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const persist = async (next: Annotation[]) => {
+    setAnnotations(next);
+    if (doc?.drive && token) {
+      setStatus('Saving annotations…');
+      try {
+        await saveAnnotations(token, doc.id, next);
+        setStatus('Saved to Google Drive');
+      } catch (e) {
+        setStatus('Save failed');
+        setError(e instanceof Error ? e.message : 'Could not save annotations.');
+      }
+    } else {
+      setStatus('Local changes — export JSON to keep them');
+    }
+  };
+
+  const captureSelection = (pageNumber: number, shell: HTMLDivElement) => {
+    window.setTimeout(() => {
+      const selected = window.getSelection();
+      if (!selected || selected.isCollapsed || !selected.toString().trim()) return;
+      const range = selected.getRangeAt(0);
+      if (!shell.contains(range.commonAncestorContainer)) return;
+      const pageNode = shell.querySelector('.react-pdf__Page') as HTMLElement | null;
+      if (!pageNode) return;
+      const bounds = pageNode.getBoundingClientRect();
+      const rects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0).map(r => ({
+        x: clamp((r.left - bounds.left) / bounds.width),
+        y: clamp((r.top - bounds.top) / bounds.height),
+        width: clamp(r.width / bounds.width),
+        height: clamp(r.height / bounds.height),
+      }));
+      if (!rects.length) return;
+      const box = range.getBoundingClientRect();
+      setSelection({
+        page: pageNumber,
+        text: selected.toString().replace(/\\s+/g, ' ').trim(),
+        rects,
+        x: Math.max(8, Math.min(window.innerWidth - 220, box.left)),
+        y: Math.max(8, box.top - 44),
+      });
+      setNoteOpen(false);
+    }, 0);
+  };
+
+  const addAnnotation = async (withNote: boolean) => {
+    if (!selection) return;
+    const now = new Date().toISOString();
+    const annotation: Annotation = {
+      id: id(),
+      type: withNote ? 'note' : 'highlight',
+      pageNumber: selection.page,
+      selectedText: selection.text,
+      prefix: '',
+      suffix: '',
+      rects: selection.rects,
+      note: withNote ? noteText.trim() : '',
+      color: withNote ? 'blue' : 'yellow',
+      createdAt: now,
+      updatedAt: now,
+    };
+    await persist([...annotations, annotation]);
+    setSelection(null);
+    setNoteOpen(false);
+    setNoteText('');
+    window.getSelection()?.removeAllRanges();
+  };
+
+  const updateNote = async (annotationId: string, value: string) => {
+    const now = new Date().toISOString();
+    await persist(annotations.map(a => a.id === annotationId ? { ...a, note: value, updatedAt: now } : a));
+    setActiveNote(null);
+  };
+
+  const removeAnnotation = async (annotationId: string) => {
+    await persist(annotations.filter(a => a.id !== annotationId));
+    setActiveNote(null);
+  };
+
+  const exportAnnotations = () => {
+    if (!doc) return;
+    const blob = new Blob([JSON.stringify({ version: 1, documentId: doc.id, annotations }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = doc.name.replace(/\\.pdf$/i, '') + '-annotations.json';
+    anchor.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const visibleAnnotations = annotations.filter(a =>
+    (a.selectedText + ' ' + a.note).toLowerCase().includes(query.toLowerCase()),
+  );
+
+  return (
+    <div className="app">
+      <header className="topbar">
+        <div className="brand"><span className="brand-icon"><BookOpen size={19} /></span><span>margin<span className="brand-dot">.</span><small>PERSONAL RESEARCH LIBRARY</small></span></div>
+        <div className="top-actions">
+          {token ? <span className="connected"><Cloud size={15} /> Drive connected</span> :
+            <button className="button secondary" onClick={connect} disabled={busy}><Cloud size={15} /> Connect Drive</button>}
+          <button className="button primary" onClick={openDrive} disabled={busy}><Cloud size={15} /> Add from Drive</button>
+          <label className="button secondary"><FileUp size={15} /> Open PDF<input type="file" accept="application/pdf,.pdf" onChange={e => { void openLocal(e.target.files?.[0]); e.currentTarget.value = ''; }} hidden /></label>
+        </div>
+      </header>
+
+      <div className="workspace">
+        <main className="reader">
+          {!doc ? <div className="welcome"><BookOpen size={38} /><p className="eyebrow">A QUIETER PLACE TO THINK</p><h1>Read closely.<br /><em>Keep what matters.</em></h1><p>Open a PDF from your device or Google Drive. Select text to highlight it or attach a note.</p></div> :
+            <>
+              <div className="reader-bar">
+                <strong>{doc.name}</strong><span className="doc-source">{doc.drive ? 'GOOGLE DRIVE' : 'LOCAL FILE'}</span>
+                <div className="reader-controls">
+                  <button className="icon-button" disabled={page <= 1} onClick={() => { const p = Math.max(1, page - 1); setPage(p); document.getElementById('page-' + p)?.scrollIntoView({ behavior: 'smooth' }); }}><ChevronLeft size={16} /></button>
+                  <span>{page} / {pageCount || '—'}</span>
+                  <button className="icon-button" disabled={page >= pageCount} onClick={() => { const p = Math.min(pageCount, page + 1); setPage(p); document.getElementById('page-' + p)?.scrollIntoView({ behavior: 'smooth' }); }}><ChevronRight size={16} /></button>
+                  <button className="icon-button" onClick={() => setZoom(z => Math.max(300, z - 60))}>−</button>
+                  <button className="icon-button" onClick={() => setZoom(z => Math.min(1100, z + 60))}>＋</button>
+                  <button className="icon-button" onClick={exportAnnotations} title="Export annotations JSON"><Save size={15} /></button>
+                </div>
+              </div>
+              <div className="pdf-scroll">
+                <Document file={doc.file} onLoadSuccess={({ numPages }) => { setPageCount(numPages); setPage(1); }} onLoadError={e => setError(e.message)}>
+                  {Array.from({ length: pageCount }, (_, i) => {
+                    const pageNumber = i + 1;
+                    const pageAnnotations = annotations.filter(a => a.pageNumber === pageNumber);
+                    return <div className="page-shell" id={'page-' + pageNumber} key={pageNumber} onMouseUp={e => captureSelection(pageNumber, e.currentTarget)}>
+                      <div className="page-inner">
+                        <Page pageNumber={pageNumber} width={zoom} renderTextLayer renderAnnotationLayer={false} />
+                        <div className="highlights">{pageAnnotations.flatMap(a => a.rects.map((r, index) => <div key={a.id + index} className={'highlight ' + a.color} style={{ left: (r.x * 100) + '%', top: (r.y * 100) + '%', width: (r.width * 100) + '%', height: Math.max(r.height, .009) * 100 + '%' }} />))}</div>
+                        {activeNote && pageAnnotations.some(a => a.id === activeNote) && (() => {
+                          const a = pageAnnotations.find(a => a.id === activeNote)!;
+                          const r = a.rects[0];
+                          return <div className="note-popup" style={{ left: Math.min(65, r.x * 100) + '%', top: Math.min(80, r.y * 100 + 3) + '%' }}>
+                            <div className="popup-title"><MessageSquare size={14} /> Note <button onClick={() => setActiveNote(null)}><X size={14} /></button></div>
+                            <p className="quoted">{a.selectedText}</p>
+                            <textarea defaultValue={a.note} id="active-note-text" rows={3} />
+                            <div className="popup-actions"><button className="danger" onClick={() => void removeAnnotation(a.id)}>Delete</button><button className="button primary" onClick={() => void updateNote(a.id, (document.getElementById('active-note-text') as HTMLTextAreaElement).value)}>Save note</button></div>
+                          </div>;
+                        })()}
+                      </div>
+                      <span className="page-number">{pageNumber}</span>
+                    </div>;
+                  })}
+                </Document>
+              </div>
+              {selection && <div className="selection-tools" style={{ left: selection.x, top: selection.y }}>
+                <button onClick={() => void addAnnotation(false)}><Highlighter size={14} /> Highlight</button>
+                <button onClick={() => setNoteOpen(true)}><MessageSquare size={14} /> Note</button>
+                <button className="close-selection" onClick={() => setSelection(null)}><X size={13} /></button>
+              </div>}
+              {selection && noteOpen && <div className="composer" style={{ left: selection.x, top: selection.y + 42 }}>
+                <p className="quoted">{selection.text}</p><textarea rows={3} placeholder="Add a note…" value={noteText} onChange={e => setNoteText(e.target.value)} />
+                <button className="button primary" disabled={!noteText.trim()} onClick={() => void addAnnotation(true)}>Save note</button>
+              </div>}
+            </>}
+        </main>
+
+        <aside className="notes-panel">
+          <div className="panel-heading"><div><small>YOUR MARGINS</small><h2>Annotations <span>{annotations.length}</span></h2></div></div>
+          <input className="search" placeholder="Search highlights and notes…" value={query} onChange={e => setQuery(e.target.value)} />
+          <div className="annotation-list">
+            {visibleAnnotations.map(a => <button className="annotation-card" key={a.id} onClick={() => { setPage(a.pageNumber); setActiveNote(a.id); document.getElementById('page-' + a.pageNumber)?.scrollIntoView({ behavior: 'smooth', block: 'center' }); }}>
+              <small>{a.type.toUpperCase()} · PAGE {a.pageNumber}</small><p>{a.selectedText}</p>{a.note && <div>{a.note}</div>}
+            </button>)}
+            {doc && visibleAnnotations.length === 0 && <p className="empty">Select text in the PDF to create your first annotation.</p>}
+            {!doc && <p className="empty">Your highlights and notes will appear here.</p>}
+          </div>
+          <div className="panel-footer"><span>{status}</span>{doc && !doc.drive && <button onClick={exportAnnotations}>Export JSON</button>}</div>
+        </aside>
+      </div>
+      {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}><X size={14} /></button></div>}
+      {busy && <div className="busy">Working…</div>}
+      <footer className="statusbar"><span>PDF research workspace</span><span>{doc ? annotations.length + ' annotations' : 'Ready'}</span></footer>
+    </div>
+  );
+}
