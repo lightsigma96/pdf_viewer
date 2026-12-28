@@ -20,6 +20,7 @@ export default function App() {
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState(1);
   const [zoom, setZoom] = useState(760);
+  const [zoomTouched, setZoomTouched] = useState(false);
   const [token, setToken] = useState<string | null>(null);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [selection, setSelection] = useState<Selection | null>(null);
@@ -44,6 +45,33 @@ export default function App() {
     pointerQuery.addEventListener?.('change', updateInputMode);
     return () => pointerQuery.removeEventListener?.('change', updateInputMode);
   }, []);
+
+  useEffect(() => {
+    if (!doc || zoomTouched) return;
+
+    const scrollContainer = document.querySelector('.pdf-scroll') as HTMLElement | null;
+    if (!scrollContainer) return;
+
+    const fitPageToWidth = () => {
+      const styles = window.getComputedStyle(scrollContainer);
+      const horizontalPadding =
+        (Number.parseFloat(styles.paddingLeft) || 0) +
+        (Number.parseFloat(styles.paddingRight) || 0);
+      const availableWidth = Math.floor(scrollContainer.clientWidth - horizontalPadding);
+      if (availableWidth <= 0) return;
+
+      // Fit the whole page on screen by default; keep the previous desktop
+      // reading width as an upper bound rather than enlarging small documents.
+      const fittedWidth = Math.max(280, Math.min(760, availableWidth));
+      setZoom(currentWidth => currentWidth === fittedWidth ? currentWidth : fittedWidth);
+    };
+
+    const observer = new ResizeObserver(fitPageToWidth);
+    observer.observe(scrollContainer);
+    fitPageToWidth();
+
+    return () => observer.disconnect();
+  }, [doc?.id, zoomTouched]);
 
   useEffect(() => {
     // Keep the PDF toolbar directly below the app header, including when
@@ -75,6 +103,7 @@ export default function App() {
       return;
     }
     setDoc({ id: 'local-' + id(), name: file.name, file, drive: false });
+    setZoomTouched(false);
     setAnnotations([]);
     setSelection(null);
     setActiveNote(null);
@@ -111,6 +140,7 @@ export default function App() {
         loadAnnotations(token, picked.id),
       ]);
       setDoc({ id: picked.id, name: picked.name, file: { data: bytes }, drive: true });
+      setZoomTouched(false);
       setAnnotations(saved);
       setSelection(null);
       setActiveNote(null);
@@ -321,8 +351,9 @@ export default function App() {
                   <button className="icon-button" disabled={page <= 1} onClick={() => { const p = Math.max(1, page - 1); setPage(p); document.getElementById('page-' + p)?.scrollIntoView({ behavior: 'smooth' }); }}><ChevronLeft size={16} /></button>
                   <span>{page} / {pageCount || '—'}</span>
                   <button className="icon-button" disabled={page >= pageCount} onClick={() => { const p = Math.min(pageCount, page + 1); setPage(p); document.getElementById('page-' + p)?.scrollIntoView({ behavior: 'smooth' }); }}><ChevronRight size={16} /></button>
-                  <button className="icon-button" onClick={() => setZoom(z => Math.max(300, z - 60))}>−</button>
-                  <button className="icon-button" onClick={() => setZoom(z => Math.min(1100, z + 60))}>＋</button>
+                  <button className="icon-button" onClick={() => { setZoomTouched(true); setZoom(z => Math.max(300, z - 60)); }}>−</button>
+                  <button className="icon-button" onClick={() => { setZoomTouched(true); setZoom(z => Math.min(1100, z + 60)); }}>＋</button>
+                  <button className="icon-button fit-button" onClick={() => setZoomTouched(false)} title="Fit page to screen width">Fit</button>
                   <button className="icon-button" onClick={exportAnnotations} title="Export annotations JSON"><Save size={15} /></button>
                 </div>
               </div>
