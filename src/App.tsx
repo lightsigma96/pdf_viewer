@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
 import { BookOpen, ChevronLeft, ChevronRight, Cloud, FileUp, Highlighter, MessageSquare, Save, X } from 'lucide-react';
 import {
@@ -102,33 +102,77 @@ export default function App() {
     }
   };
 
-  const captureSelection = (pageNumber: number, shell: HTMLDivElement) => {
-    window.setTimeout(() => {
-      const selected = window.getSelection();
-      if (!selected || selected.isCollapsed || !selected.toString().trim()) return;
-      const range = selected.getRangeAt(0);
-      if (!shell.contains(range.commonAncestorContainer)) return;
-      const pageNode = shell.querySelector('.react-pdf__Page') as HTMLElement | null;
-      if (!pageNode) return;
-      const bounds = pageNode.getBoundingClientRect();
-      const rects = Array.from(range.getClientRects()).filter(r => r.width > 0 && r.height > 0).map(r => ({
-        x: clamp((r.left - bounds.left) / bounds.width),
-        y: clamp((r.top - bounds.top) / bounds.height),
-        width: clamp(r.width / bounds.width),
-        height: clamp(r.height / bounds.height),
+  // Read the browser's selection directly. Android Chrome fires selectionchange
+  // for native long-press/drag selection, which does not reliably produce mouseup.
+  const captureSelection = () => {
+    const selected = window.getSelection();
+    if (!selected || selected.isCollapsed || !selected.toString().trim() || selected.rangeCount === 0) return;
+
+    const range = selected.getRangeAt(0);
+    const findPageShell = (node: Node): HTMLDivElement | null => {
+      const element = node.nodeType === Node.ELEMENT_NODE
+        ? node as Element
+        : node.parentElement;
+      return element?.closest('.page-shell') as HTMLDivElement | null;
+    };
+
+    const startShell = findPageShell(range.startContainer);
+    const endShell = findPageShell(range.endContainer);
+    // A selection crossing pages cannot be represented by this page-local anchor.
+    if (!startShell || startShell !== endShell) return;
+
+    const textLayer = startShell.querySelector('.textLayer');
+    if (!textLayer?.contains(range.startContainer) || !textLayer.contains(range.endContainer)) return;
+
+    const pageNumber = Number(startShell.id.replace('page-', ''));
+    const pageNode = startShell.querySelector('.react-pdf__Page') as HTMLElement | null;
+    if (!pageNumber || !pageNode) return;
+
+    const bounds = pageNode.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+
+    const rects = Array.from(range.getClientRects())
+      .filter(rect => rect.width > 0 && rect.height > 0)
+      .map(rect => ({
+        x: clamp((rect.left - bounds.left) / bounds.width),
+        y: clamp((rect.top - bounds.top) / bounds.height),
+        width: clamp(rect.width / bounds.width),
+        height: clamp(rect.height / bounds.height),
       }));
-      if (!rects.length) return;
-      const box = range.getBoundingClientRect();
-      setSelection({
-        page: pageNumber,
-        text: selected.toString().replace(/\\s+/g, ' ').trim(),
-        rects,
-        x: Math.max(8, Math.min(window.innerWidth - 220, box.left)),
-        y: Math.max(8, box.top - 44),
-      });
-      setNoteOpen(false);
-    }, 0);
+    if (!rects.length) return;
+
+    const box = range.getBoundingClientRect();
+    setSelection({
+      page: pageNumber,
+      text: selected.toString().replace(/\\s+/g, ' ').trim(),
+      rects,
+      x: Math.max(8, Math.min(window.innerWidth - 200, box.left)),
+      y: Math.max(8, box.top - 48),
+    });
+    setNoteOpen(false);
   };
+
+  useEffect(() => {
+    if (!doc) return;
+
+    let selectionTimer: number | undefined;
+    const scheduleSelectionCapture = () => {
+      if (selectionTimer !== undefined) window.clearTimeout(selectionTimer);
+      // Wait for Android's native selection handles/menu to finish updating.
+      selectionTimer = window.setTimeout(captureSelection, 140);
+    };
+
+    document.addEventListener('selectionchange', scheduleSelectionCapture);
+    document.addEventListener('pointerup', scheduleSelectionCapture);
+    document.addEventListener('touchend', scheduleSelectionCapture, { passive: true });
+
+    return () => {
+      if (selectionTimer !== undefined) window.clearTimeout(selectionTimer);
+      document.removeEventListener('selectionchange', scheduleSelectionCapture);
+      document.removeEventListener('pointerup', scheduleSelectionCapture);
+      document.removeEventListener('touchend', scheduleSelectionCapture);
+    };
+  }, [doc?.id]);
 
   const addAnnotation = async (withNote: boolean) => {
     if (!selection) return;
@@ -211,7 +255,7 @@ export default function App() {
                   {Array.from({ length: pageCount }, (_, i) => {
                     const pageNumber = i + 1;
                     const pageAnnotations = annotations.filter(a => a.pageNumber === pageNumber);
-                    return <div className="page-shell" id={'page-' + pageNumber} key={pageNumber} onMouseUp={e => captureSelection(pageNumber, e.currentTarget)}>
+                    return <div className="page-shell" id={'page-' + pageNumber} key={pageNumber}>
                       <div className="page-inner">
                         <Page pageNumber={pageNumber} width={zoom} renderTextLayer renderAnnotationLayer={false} />
                         <div className="highlights">{pageAnnotations.flatMap(a => a.rects.map((r, index) => <div key={a.id + index} className={'highlight ' + a.color} style={{ left: (r.x * 100) + '%', top: (r.y * 100) + '%', width: (r.width * 100) + '%', height: Math.max(r.height, .009) * 100 + '%' }} />))}</div>
