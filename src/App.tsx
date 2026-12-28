@@ -30,6 +30,20 @@ export default function App() {
   const [status, setStatus] = useState('Ready');
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
+  const [isTouchDevice, setIsTouchDevice] = useState(false);
+
+  useEffect(() => {
+    // Prefer input capabilities over user-agent sniffing: this detects Android
+    // touch browsers and also works on iOS tablets and touchscreen laptops.
+    const pointerQuery = window.matchMedia('(hover: none), (pointer: coarse)');
+    const updateInputMode = () => {
+      setIsTouchDevice(pointerQuery.matches || navigator.maxTouchPoints > 0);
+    };
+
+    updateInputMode();
+    pointerQuery.addEventListener?.('change', updateInputMode);
+    return () => pointerQuery.removeEventListener?.('change', updateInputMode);
+  }, []);
 
   const openLocal = async (file?: File) => {
     if (!file) return;
@@ -174,6 +188,45 @@ export default function App() {
     };
   }, [doc?.id]);
 
+  const openAnnotationAtPoint = (
+    pageNumber: number,
+    shell: HTMLDivElement,
+    clientX: number,
+    clientY: number,
+  ) => {
+    // Do not steal a text-selection gesture; this handler is for a tap/click
+    // on an existing highlight after the selection has been collapsed.
+    const selected = window.getSelection();
+    if (selected && !selected.isCollapsed && selected.toString().trim()) return;
+
+    const pageNode = shell.querySelector('.react-pdf__Page') as HTMLElement | null;
+    if (!pageNode) return;
+    const bounds = pageNode.getBoundingClientRect();
+    if (!bounds.width || !bounds.height) return;
+
+    const x = (clientX - bounds.left) / bounds.width;
+    const y = (clientY - bounds.top) / bounds.height;
+    const tolerance = isTouchDevice ? 0.012 : 0.003;
+
+    // Search newest annotations first so the most recently-created overlapping
+    // highlight is the one that opens.
+    const hit = [...annotations].reverse().find(annotation =>
+      annotation.pageNumber === pageNumber &&
+      annotation.rects.some(rect =>
+        x >= rect.x - tolerance &&
+        x <= rect.x + rect.width + tolerance &&
+        y >= rect.y - tolerance &&
+        y <= rect.y + rect.height + tolerance
+      )
+    );
+
+    if (hit) {
+      setActiveNote(hit.id);
+      setSelection(null);
+      setNoteOpen(false);
+    }
+  };
+
   const addAnnotation = async (withNote: boolean) => {
     if (!selection) return;
     const now = new Date().toISOString();
@@ -224,7 +277,7 @@ export default function App() {
   );
 
   return (
-    <div className="app">
+    <div className={isTouchDevice ? "app touch-device" : "app"}>
       <header className="topbar">
         <div className="brand"><span className="brand-icon"><BookOpen size={19} /></span><span>margin<span className="brand-dot">.</span><small>PERSONAL RESEARCH LIBRARY</small></span></div>
         <div className="top-actions">
@@ -255,7 +308,12 @@ export default function App() {
                   {Array.from({ length: pageCount }, (_, i) => {
                     const pageNumber = i + 1;
                     const pageAnnotations = annotations.filter(a => a.pageNumber === pageNumber);
-                    return <div className="page-shell" id={'page-' + pageNumber} key={pageNumber}>
+                    return <div
+                      className="page-shell"
+                      id={'page-' + pageNumber}
+                      key={pageNumber}
+                      onClick={event => openAnnotationAtPoint(pageNumber, event.currentTarget, event.clientX, event.clientY)}
+                    >
                       <div className="page-inner">
                         <Page pageNumber={pageNumber} width={zoom} renderTextLayer renderAnnotationLayer={false} />
                         <div className="highlights">{pageAnnotations.flatMap(a => a.rects.map((r, index) => <div key={a.id + index} className={'highlight ' + a.color} style={{ left: (r.x * 100) + '%', top: (r.y * 100) + '%', width: (r.width * 100) + '%', height: Math.max(r.height, .009) * 100 + '%' }} />))}</div>
