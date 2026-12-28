@@ -17,7 +17,7 @@ button, input, textarea { font: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .45; cursor: not-allowed; }
 .app { min-height: 100vh; display: flex; flex-direction: column; background: #f4f3ee; }
-.topbar { height: 68px; padding: 0 26px; background: var(--paper); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 18px; }
+.topbar { position: sticky; top: 0; z-index: 60; height: 68px; padding: 0 26px; background: var(--paper); border-bottom: 1px solid var(--line); display: flex; align-items: center; justify-content: space-between; gap: 18px; }
 .brand { display: flex; align-items: center; gap: 11px; font-family: Georgia, serif; font-size: 23px; font-weight: 700; letter-spacing: -.8px; }
 .brand-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 10px; background: #282c25; color: #fffefa; }
 .brand-dot { color: #9e9362; }
@@ -37,7 +37,7 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .welcome h1 { margin: 0; color: #2c3027; font: 48px/1.13 Georgia, serif; letter-spacing: -1.7px; }
 .welcome h1 em { color: #777b53; font-weight: 400; }
 .welcome > p:last-child { max-width: 410px; color: #8a8a80; line-height: 1.7; font-size: 13px; }
-.reader-bar { height: 56px; flex: 0 0 56px; background: rgba(255,254,250,.85); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 20px; }
+.reader-bar { position: sticky; top: var(--topbar-height, 68px); z-index: 50; height: 56px; flex: 0 0 56px; background: var(--paper); border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 10px; padding: 0 20px; }
 .reader-bar > strong { max-width: 45%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; font-weight: 600; }
 .doc-source { color: #99998e; font-size: 9px; letter-spacing: 1px; }
 .reader-controls { margin-left: auto; display: flex; align-items: center; gap: 5px; font-size: 11px; color: #73766a; }
