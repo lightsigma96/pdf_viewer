@@ -1,10 +1,11 @@
 # Margin — PDF Research Workspace
 
-A personal, browser-based PDF reader. PDFs are opened from the device; Google Drive is used to back up the original PDF and its annotations together.
+A personal, browser-based PDF reader. PDFs can be opened from the device or from the application's Google Drive library. Google Drive stores the PDF and its annotation JSON together.
 
 ## Features
 
 - Open PDFs from the device.
+- Load PDFs previously saved in the Google Drive library.
 - Render pages with PDF.js using page navigation, fit-to-width, and zoom controls.
 - Select text to create highlights.
 - Attach notes to selected passages and edit them from an inline popup.
@@ -22,7 +23,7 @@ cp .env.example .env
 npm run dev
 ```
 
-You can open and annotate local PDFs without Google credentials. Changes remain in the current browser session until you choose **Save to Drive**.
+You can open and annotate local PDFs without Google credentials. Changes remain in the current browser session until you choose **Save**.
 
 ## Google Cloud setup
 
@@ -37,26 +38,31 @@ You can open and annotate local PDFs without Google credentials. Changes remain 
 VITE_GOOGLE_CLIENT_ID=...apps.googleusercontent.com
 ```
 
-7. Restart Vite. You can either select **Connect Drive** first or click **Save** after opening a PDF; the latter will start Google authorization when needed.
+7. Restart Vite. Select **Connect Drive**, or click **Load from Drive** / **Save** to start Google authorization when needed.
 
-The application requests the `drive.file` scope. It does not request unrestricted access to the entire Drive. No Google API key or Picker API is required because PDFs are selected locally.
+The application requests the `drive.file` scope. Its Drive library only lists and loads PDFs saved by this application in its own library folder. It does not request unrestricted access to the entire Drive. No Google API key or Picker API is required.
 
-## Google Drive save layout
+## Google Drive library layout
 
-For a local file named `database-paper.pdf`, **Save to Drive** creates or reuses this folder:
+The application uses this fixed parent folder in My Drive:
 
 ```text
 My Drive/
-└── database-paper/
-    ├── database-paper.pdf
-    └── annotations.json
+└── research_papers_pdfs/
+    ├── database-paper/
+    │   ├── database-paper.pdf
+    │   └── annotations.json
+    └── postgres-internals/
+        ├── postgres-internals.pdf
+        └── annotations.json
 ```
 
-The PDF and its annotation JSON are uploaded together. Subsequent saves replace the existing files in that folder rather than creating another copy. PDF uploads use Drive's resumable upload protocol, which is more suitable for larger files and mobile connections.
+- **Open PDF** selects a local file from the device.
+- **Save** creates or updates the PDF folder, uploads/replaces the original PDF, and uploads/replaces `annotations.json`.
+- **Load from Drive** lists PDFs already saved in `research_papers_pdfs` and opens the selected PDF with its annotations.
+- When Drive is connected, opening a local PDF also checks the matching folder and restores its saved annotations.
 
-When Drive is connected, opening a local PDF also checks the corresponding folder and restores its saved annotations.
-
-The folder name is derived from the PDF filename without the `.pdf` extension. Files with identical names are treated as the same document in this initial implementation.
+The per-document folder name is derived from the PDF filename without the `.pdf` extension. Files with identical names are treated as the same document in this initial implementation.
 
 ## Annotation data
 
@@ -66,6 +72,7 @@ The JSON file stores the PDF filename, file size, update timestamp, and annotati
 
 - PDF is the only rendered format.
 - The Drive access token is held in application memory; reconnect after a page reload.
+- The Drive library displays files saved by this application under `research_papers_pdfs`, not arbitrary PDFs elsewhere in My Drive.
 - This is a single-writer MVP. Avoid saving the same PDF from multiple devices simultaneously; conflict detection and merging are not implemented.
 - If the source PDF changes, existing highlight positions may need review.
 
