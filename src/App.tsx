@@ -137,7 +137,8 @@ export default function App() {
       if (doc) {
         const saved = await loadDocumentAnnotations(value, doc.name);
         setAnnotations(current => {
-          const merged = new Map(saved.map(annotation => [annotation.id, annotation]));
+          const merged = new Map<string, Annotation>();
+          saved.forEach(annotation => merged.set(annotation.id, annotation));
           current.forEach(annotation => merged.set(annotation.id, annotation));
           return Array.from(merged.values());
         });
@@ -172,7 +173,8 @@ export default function App() {
         // If authorization happens only when Save is pressed, preserve any
         // annotations that were already backed up for this PDF.
         const saved = await loadDocumentAnnotations(accessToken, doc.name);
-        const merged = new Map(saved.map(annotation => [annotation.id, annotation]));
+        const merged = new Map<string, Annotation>();
+        saved.forEach(annotation => merged.set(annotation.id, annotation));
         annotations.forEach(annotation => merged.set(annotation.id, annotation));
         const annotationsToSave = Array.from(merged.values());
         setAnnotations(annotationsToSave);
