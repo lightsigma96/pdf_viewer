@@ -1,15 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
-import { BookOpen, ChevronLeft, ChevronRight, Cloud, FileUp, Highlighter, MessageSquare, Save, X } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Cloud, CloudUpload, FileUp, Highlighter, MessageSquare, X } from 'lucide-react';
 import {
-  connectGoogle, getDrivePdf, loadAnnotations, pickPdfFromDrive, saveAnnotations,
+  connectGoogle, loadDocumentAnnotations, saveDocumentToDrive,
 } from './lib/googleDrive';
 import type { Annotation, AnchorRect } from './types';
 import 'react-pdf/dist/Page/TextLayer.css';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
 
-type OpenDocument = { id: string; name: string; file: File | { data: Uint8Array }; drive: boolean };
+type OpenDocument = { id: string; name: string; file: File };
 type Selection = { page: number; text: string; rects: AnchorRect[]; x: number; y: number };
 
 const id = () => crypto.randomUUID();
@@ -102,13 +102,27 @@ export default function App() {
       setError('This version currently supports PDF files.');
       return;
     }
-    setDoc({ id: 'local-' + id(), name: file.name, file, drive: false });
+
+    setDoc({ id: 'local-' + id(), name: file.name, file });
     setZoomTouched(false);
     setAnnotations([]);
     setSelection(null);
     setActiveNote(null);
     setPage(1);
-    setStatus('Local PDF');
+    setStatus(token ? 'Checking Drive for saved annotations…' : 'Local PDF — ready to save to Drive');
+
+    // When already connected, restore annotations from the folder associated
+    // with this local PDF. The PDF itself is always opened from the device.
+    if (token) {
+      try {
+        const saved = await loadDocumentAnnotations(token, file.name);
+        setAnnotations(saved);
+        setStatus(saved.length ? 'Restored saved annotations' : 'Local PDF — no saved annotations yet');
+      } catch (e) {
+        setStatus('Local PDF — could not check Drive');
+        setError(e instanceof Error ? e.message : 'Could not load saved annotations.');
+      }
+    }
   };
 
   const connect = async () => {
@@ -118,6 +132,17 @@ export default function App() {
       const value = await connectGoogle();
       setToken(value);
       setStatus('Google Drive connected');
+
+      // If a local PDF is already open, check whether it has a Drive backup.
+      if (doc) {
+        const saved = await loadDocumentAnnotations(value, doc.name);
+        setAnnotations(current => {
+          const merged = new Map(saved.map(annotation => [annotation.id, annotation]));
+          current.forEach(annotation => merged.set(annotation.id, annotation));
+          return Array.from(merged.values());
+        });
+        setStatus(saved.length ? 'Drive connected — restored saved annotations' : 'Drive connected');
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not connect to Google Drive.');
     } finally {
@@ -125,47 +150,31 @@ export default function App() {
     }
   };
 
-  const openDrive = async () => {
-    if (!token) {
-      await connect();
-      return;
-    }
-    setBusy(true);
-    setError('');
-    try {
-      const picked = await pickPdfFromDrive(token);
-      if (!picked) return;
-      const [bytes, saved] = await Promise.all([
-        getDrivePdf(token, picked.id),
-        loadAnnotations(token, picked.id),
-      ]);
-      setDoc({ id: picked.id, name: picked.name, file: { data: bytes }, drive: true });
-      setZoomTouched(false);
-      setAnnotations(saved);
-      setSelection(null);
-      setActiveNote(null);
-      setPage(1);
-      setStatus('Opened from Google Drive');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not open the Drive PDF.');
-    } finally {
-      setBusy(false);
-    }
-  };
+
 
   const persist = async (next: Annotation[]) => {
     setAnnotations(next);
-    if (doc?.drive && token) {
-      setStatus('Saving annotations…');
-      try {
-        await saveAnnotations(token, doc.id, next);
-        setStatus('Saved to Google Drive');
-      } catch (e) {
-        setStatus('Save failed');
-        setError(e instanceof Error ? e.message : 'Could not save annotations.');
-      }
-    } else {
-      setStatus('Local changes — export JSON to keep them');
+    setStatus('Unsaved changes — save PDF and annotations to Drive');
+  };
+
+  const saveToDrive = async () => {
+    if (!doc) return;
+
+    setBusy(true);
+    setError('');
+    try {
+      // Connecting here as well makes Save to Drive a one-step operation
+      // for users who have not authorized Google yet.
+      const accessToken = token || await connectGoogle();
+      if (!token) setToken(accessToken);
+
+      const folderName = await saveDocumentToDrive(accessToken, doc.file, annotations);
+      setStatus('Saved PDF and annotations to Drive / ' + folderName);
+    } catch (e) {
+      setStatus('Save to Drive failed');
+      setError(e instanceof Error ? e.message : 'Could not save the PDF and annotations to Drive.');
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -314,17 +323,6 @@ export default function App() {
     setActiveNote(null);
   };
 
-  const exportAnnotations = () => {
-    if (!doc) return;
-    const blob = new Blob([JSON.stringify({ version: 1, documentId: doc.id, annotations }, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url;
-    anchor.download = doc.name.replace(/\\.pdf$/i, '') + '-annotations.json';
-    anchor.click();
-    URL.revokeObjectURL(url);
-  };
-
   const visibleAnnotations = annotations.filter(a =>
     (a.selectedText + ' ' + a.note).toLowerCase().includes(query.toLowerCase()),
   );
@@ -336,17 +334,16 @@ export default function App() {
         <div className="top-actions">
           {token ? <span className="connected"><Cloud size={15} /> Drive connected</span> :
             <button className="button secondary" onClick={connect} disabled={busy}><Cloud size={15} /> Connect Drive</button>}
-          <button className="button primary" onClick={openDrive} disabled={busy}><Cloud size={15} /> Add from Drive</button>
           <label className="button secondary"><FileUp size={15} /> Open PDF<input type="file" accept="application/pdf,.pdf" onChange={e => { void openLocal(e.target.files?.[0]); e.currentTarget.value = ''; }} hidden /></label>
         </div>
       </header>
 
       <div className="workspace">
         <main className="reader">
-          {!doc ? <div className="welcome"><BookOpen size={38} /><p className="eyebrow">A QUIETER PLACE TO THINK</p><h1>Read closely.<br /><em>Keep what matters.</em></h1><p>Open a PDF from your device or Google Drive. Select text to highlight it or attach a note.</p></div> :
+          {!doc ? <div className="welcome"><BookOpen size={38} /><p className="eyebrow">A QUIETER PLACE TO THINK</p><h1>Read closely.<br /><em>Keep what matters.</em></h1><p>Open a PDF from your device. Save it to Google Drive to back up the original PDF and all its annotations together.</p></div> :
             <>
               <div className="reader-bar">
-                <strong>{doc.name}</strong><span className="doc-source">{doc.drive ? 'GOOGLE DRIVE' : 'LOCAL FILE'}</span>
+                <strong>{doc.name}</strong><span className="doc-source">LOCAL FILE</span>
                 <div className="reader-controls">
                   <button className="icon-button" disabled={page <= 1} onClick={() => { const p = Math.max(1, page - 1); setPage(p); document.getElementById('page-' + p)?.scrollIntoView({ behavior: 'smooth' }); }}><ChevronLeft size={16} /></button>
                   <span>{page} / {pageCount || '—'}</span>
@@ -354,7 +351,7 @@ export default function App() {
                   <button className="icon-button" onClick={() => { setZoomTouched(true); setZoom(z => Math.max(300, z - 60)); }}>−</button>
                   <button className="icon-button" onClick={() => { setZoomTouched(true); setZoom(z => Math.min(1100, z + 60)); }}>＋</button>
                   <button className="icon-button fit-button" onClick={() => setZoomTouched(false)} title="Fit page to screen width">Fit</button>
-                  <button className="icon-button" onClick={exportAnnotations} title="Export annotations JSON"><Save size={15} /></button>
+                  <button className="icon-button save-drive-button" onClick={() => void saveToDrive()} disabled={busy} title="Save PDF and annotations to Google Drive"><CloudUpload size={15} /><span>Save</span></button>
                 </div>
               </div>
               <div className="pdf-scroll">
@@ -409,7 +406,7 @@ export default function App() {
             {doc && visibleAnnotations.length === 0 && <p className="empty">Select text in the PDF to create your first annotation.</p>}
             {!doc && <p className="empty">Your highlights and notes will appear here.</p>}
           </div>
-          <div className="panel-footer"><span>{status}</span>{doc && !doc.drive && <button onClick={exportAnnotations}>Export JSON</button>}</div>
+          <div className="panel-footer"><span>{status}</span></div>
         </aside>
       </div>
       {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}><X size={14} /></button></div>}
