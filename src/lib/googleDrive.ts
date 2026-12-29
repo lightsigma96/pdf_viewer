@@ -377,12 +377,19 @@ export async function listSavedDocuments(
     })),
   ]);
 
-  const byFileId = new Map<string, SavedDriveDocument>();
-  [...libraryDocuments, ...legacyDocuments].forEach(document => {
-    if (document) byFileId.set(document.fileId, document);
+  // Prefer the new library entry when a legacy copy with the same PDF name
+  // is also present. The next save writes the document into the new location.
+  const byName = new Map<string, SavedDriveDocument>();
+  libraryDocuments.forEach(document => {
+    if (document) byName.set(document.name.toLocaleLowerCase(), document);
+  });
+  legacyDocuments.forEach(document => {
+    if (document && !byName.has(document.name.toLocaleLowerCase())) {
+      byName.set(document.name.toLocaleLowerCase(), document);
+    }
   });
 
-  return Array.from(byFileId.values()).sort((a, b) => a.name.localeCompare(b.name));
+  return Array.from(byName.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function loadDocumentFromDrive(
