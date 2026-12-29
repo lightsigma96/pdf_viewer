@@ -18,6 +18,7 @@ export type SavedDriveDocument = {
   fileId: string;
   name: string;
   modifiedTime?: string;
+  legacyLocation?: boolean;
 };
 
 type GoogleTokenResponse = {
@@ -330,29 +331,58 @@ export async function listSavedDocuments(
   accessToken: string,
 ): Promise<SavedDriveDocument[]> {
   const library = await findLibraryFolder(accessToken);
-  if (!library) return [];
 
-  const folders = await listFolderContents(accessToken, library.id);
-  const documentFolders = folders.filter(file => file.mimeType === FOLDER_MIME_TYPE);
+  // Include the new library plus legacy per-PDF folders created by the earlier
+  // version directly under My Drive. Legacy folders are recognized by the
+  // presence of both a PDF and annotations.json.
+  const libraryFolders = library
+    ? (await listFolderContents(accessToken, library.id)).filter(file => file.mimeType === FOLDER_MIME_TYPE)
+    : [];
+  const rootFolders = (await listFiles(
+    accessToken,
+    "'root' in parents and mimeType = '" + FOLDER_MIME_TYPE +
+    "' and trashed = false",
+  )).filter(folder => folder.name !== LIBRARY_FOLDER_NAME);
 
-  const documents = await Promise.all(documentFolders.map(async folder => {
-    const contents = await listFolderContents(accessToken, folder.id);
-    const pdf = contents.find(file =>
-      file.mimeType === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
-    );
-    if (!pdf) return null;
+  const [libraryDocuments, legacyDocuments] = await Promise.all([
+    Promise.all(libraryFolders.map(async folder => {
+      const contents = await listFolderContents(accessToken, folder.id);
+      const pdf = contents.find(file =>
+        file.mimeType === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
+      );
+      if (!pdf) return null;
 
-    return {
-      folderId: folder.id,
-      fileId: pdf.id,
-      name: pdf.name,
-      modifiedTime: pdf.modifiedTime ?? folder.modifiedTime,
-    } satisfies SavedDriveDocument;
-  }));
+      return {
+        folderId: folder.id,
+        fileId: pdf.id,
+        name: pdf.name,
+        modifiedTime: pdf.modifiedTime ?? folder.modifiedTime,
+      } satisfies SavedDriveDocument;
+    })),
+    Promise.all(rootFolders.map(async folder => {
+      const contents = await listFolderContents(accessToken, folder.id);
+      const pdf = contents.find(file =>
+        file.mimeType === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
+      );
+      const annotations = contents.find(file => file.name === 'annotations.json');
+      if (!pdf || !annotations) return null;
 
-  return documents
-    .filter((document): document is SavedDriveDocument => document !== null)
-    .sort((a, b) => a.name.localeCompare(b.name));
+      return {
+        folderId: folder.id,
+        fileId: pdf.id,
+        name: pdf.name,
+        modifiedTime: pdf.modifiedTime ?? folder.modifiedTime,
+        legacyLocation: true,
+      } satisfies SavedDriveDocument;
+    })),
+  ]);
+
+  const byFileId = new Map<string, SavedDriveDocument>();
+  [...libraryDocuments, ...legacyDocuments].forEach(document => {
+    if (document) byFileId.set(document.fileId, document);
+  });
+
+  return Array.from(byFileId.values()).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 export async function loadDocumentFromDrive(
@@ -382,17 +412,20 @@ export async function loadDocumentAnnotations(
   accessToken: string,
   pdfName: string,
 ): Promise<Annotation[]> {
+  const folderName = folderNameForPdf(pdfName);
   const library = await findLibraryFolder(accessToken);
-  if (!library) return [];
 
-  const folder = await findDocumentFolder(
-    accessToken,
-    library.id,
-    folderNameForPdf(pdfName),
-  );
-  if (!folder) return [];
+  // Prefer the new library location, then fall back to the old My Drive root
+  // folder so earlier saves remain available and can be migrated on next save.
+  const folder = library
+    ? await findDocumentFolder(accessToken, library.id, folderName)
+    : await findDocumentFolder(accessToken, 'root', folderName)
+      ?? await findDocumentFolder(accessToken, 'root', folderName);
 
-  const jsonFile = await findChildFile(accessToken, folder.id, 'annotations.json');
+  const resolvedFolder = folder ?? await findDocumentFolder(accessToken, 'root', folderName);
+  if (!resolvedFolder) return [];
+
+  const jsonFile = await findChildFile(accessToken, resolvedFolder.id, 'annotations.json');
   if (!jsonFile) return [];
 
   const saved = await readJson<{
