@@ -1,15 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
-import { BookOpen, ChevronLeft, ChevronRight, Cloud, CloudUpload, FileUp, Highlighter, MessageSquare, X } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Cloud, CloudUpload, FileUp, FolderOpen, Highlighter, MessageSquare, X } from 'lucide-react';
 import {
-  connectGoogle, loadDocumentAnnotations, saveDocumentToDrive,
+  connectGoogle,
+  listSavedDocuments,
+  loadDocumentAnnotations,
+  loadDocumentFromDrive,
+  saveDocumentToDrive,
+  type SavedDriveDocument,
 } from './lib/googleDrive';
 import type { Annotation, AnchorRect } from './types';
 import 'react-pdf/dist/Page/TextLayer.css';
 
 pdfjs.GlobalWorkerOptions.workerSrc = new URL('pdfjs-dist/build/pdf.worker.min.mjs', import.meta.url).toString();
 
-type OpenDocument = { id: string; name: string; file: File };
+type OpenDocument = { id: string; name: string; file: File; source: 'local' | 'drive' };
 type Selection = { page: number; text: string; rects: AnchorRect[]; x: number; y: number };
 
 const id = () => crypto.randomUUID();
@@ -22,6 +27,8 @@ export default function App() {
   const [zoom, setZoom] = useState(760);
   const [zoomTouched, setZoomTouched] = useState(false);
   const [token, setToken] = useState<string | null>(null);
+  const [driveDocuments, setDriveDocuments] = useState<SavedDriveDocument[]>([]);
+  const [showDriveLibrary, setShowDriveLibrary] = useState(false);
   const [annotations, setAnnotations] = useState<Annotation[]>([]);
   const [selection, setSelection] = useState<Selection | null>(null);
   const [noteText, setNoteText] = useState('');
@@ -103,7 +110,7 @@ export default function App() {
       return;
     }
 
-    setDoc({ id: 'local-' + id(), name: file.name, file });
+    setDoc({ id: 'local-' + id(), name: file.name, file, source: 'local' });
     setZoomTouched(false);
     setAnnotations([]);
     setSelection(null);
@@ -146,6 +153,49 @@ export default function App() {
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not connect to Google Drive.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openDriveLibrary = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const accessToken = token || await connectGoogle();
+      if (!token) setToken(accessToken);
+      const documents = await listSavedDocuments(accessToken);
+      setDriveDocuments(documents);
+      setShowDriveLibrary(true);
+      setStatus('Drive library: ' + documents.length + ' PDF(s)');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not load the Google Drive library.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openSavedDriveDocument = async (savedDocument: SavedDriveDocument) => {
+    if (!token) {
+      setError('Connect to Google Drive first.');
+      return;
+    }
+
+    setBusy(true);
+    setError('');
+    try {
+      const restored = await loadDocumentFromDrive(token, savedDocument);
+      setDoc({ id: savedDocument.fileId, name: restored.file.name, file: restored.file, source: 'drive' });
+      setAnnotations(restored.annotations);
+      setZoomTouched(false);
+      setSelection(null);
+      setActiveNote(null);
+      setNoteOpen(false);
+      setPage(1);
+      setShowDriveLibrary(false);
+      setStatus('Opened from My Drive / research_papers_pdfs');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not open this PDF from Drive.');
     } finally {
       setBusy(false);
     }
@@ -349,6 +399,7 @@ export default function App() {
         <div className="top-actions">
           {token ? <span className="connected"><Cloud size={15} /> Drive connected</span> :
             <button className="button secondary" onClick={connect} disabled={busy}><Cloud size={15} /> Connect Drive</button>}
+          <button className="button secondary" onClick={() => void openDriveLibrary()} disabled={busy}><FolderOpen size={15} /> Load from Drive</button>
           <label className="button secondary"><FileUp size={15} /> Open PDF<input type="file" accept="application/pdf,.pdf" onChange={e => { void openLocal(e.target.files?.[0]); e.currentTarget.value = ''; }} hidden /></label>
         </div>
       </header>
@@ -358,7 +409,7 @@ export default function App() {
           {!doc ? <div className="welcome"><BookOpen size={38} /><p className="eyebrow">A QUIETER PLACE TO THINK</p><h1>Read closely.<br /><em>Keep what matters.</em></h1><p>Open a PDF from your device. Save it to Google Drive to back up the original PDF and all its annotations together.</p></div> :
             <>
               <div className="reader-bar">
-                <strong>{doc.name}</strong><span className="doc-source">LOCAL FILE</span>
+                <strong>{doc.name}</strong><span className="doc-source">{doc.source === 'drive' ? 'GOOGLE DRIVE' : 'LOCAL FILE'}</span>
                 <div className="reader-controls">
                   <button className="icon-button" disabled={page <= 1} onClick={() => { const p = Math.max(1, page - 1); setPage(p); document.getElementById('page-' + p)?.scrollIntoView({ behavior: 'smooth' }); }}><ChevronLeft size={16} /></button>
                   <span>{page} / {pageCount || '—'}</span>
@@ -424,6 +475,23 @@ export default function App() {
           <div className="panel-footer"><span>{status}</span></div>
         </aside>
       </div>
+      {showDriveLibrary && <div className="drive-library-backdrop" onClick={() => setShowDriveLibrary(false)}>
+        <section className="drive-library-dialog" role="dialog" aria-modal="true" aria-labelledby="drive-library-title" onClick={event => event.stopPropagation()}>
+          <div className="drive-library-heading">
+            <div><small>MY DRIVE / RESEARCH_PAPERS_PDFS</small><h2 id="drive-library-title">Saved PDFs</h2></div>
+            <button className="icon-button" onClick={() => setShowDriveLibrary(false)} aria-label="Close Drive library"><X size={18} /></button>
+          </div>
+          <div className="drive-library-list">
+            {driveDocuments.map(savedDocument => <button className="drive-document-row" key={savedDocument.fileId} onClick={() => void openSavedDriveDocument(savedDocument)} disabled={busy}>
+              <span className="drive-document-icon"><BookOpen size={18} /></span>
+              <span className="drive-document-details"><strong>{savedDocument.name}</strong><small>{savedDocument.modifiedTime ? 'Updated ' + new Date(savedDocument.modifiedTime).toLocaleDateString() : 'Saved in Drive'}</small></span>
+              <Cloud size={16} />
+            </button>)}
+            {driveDocuments.length === 0 && <div className="drive-library-empty"><FolderOpen size={28} /><strong>No saved PDFs yet</strong><span>Open a PDF from your device and press Save. It will appear here.</span></div>}
+          </div>
+          <div className="drive-library-footer"><span>My Drive / research_papers_pdfs</span><button className="button secondary" onClick={() => void openDriveLibrary()} disabled={busy}>Refresh</button></div>
+        </section>
+      </div>}
       {error && <div className="error" role="alert">{error}<button onClick={() => setError('')}><X size={14} /></button></div>}
       {busy && <div className="busy">Working…</div>}
       <footer className="statusbar"><span>PDF research workspace</span><span>{doc ? annotations.length + ' annotations' : 'Ready'}</span></footer>
