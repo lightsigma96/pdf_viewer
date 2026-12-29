@@ -484,7 +484,7 @@ export default function App() {
           <div className="drive-library-list">
             {driveDocuments.map(savedDocument => <button className="drive-document-row" key={savedDocument.fileId} onClick={() => void openSavedDriveDocument(savedDocument)} disabled={busy}>
               <span className="drive-document-icon"><BookOpen size={18} /></span>
-              <span className="drive-document-details"><strong>{savedDocument.name}</strong><small>{savedDocument.modifiedTime ? 'Updated ' + new Date(savedDocument.modifiedTime).toLocaleDateString() : 'Saved in Drive'}</small></span>
+              <span className="drive-document-details"><strong>{savedDocument.name}</strong><small>{savedDocument.legacyLocation ? 'Older Drive folder · next save moves it' : savedDocument.modifiedTime ? 'Updated ' + new Date(savedDocument.modifiedTime).toLocaleDateString() : 'Saved in Drive'}</small></span>
               <Cloud size={16} />
             </button>)}
             {driveDocuments.length === 0 && <div className="drive-library-empty"><FolderOpen size={28} /><strong>No saved PDFs yet</strong><span>Open a PDF from your device and press Save. It will appear here.</span></div>}
