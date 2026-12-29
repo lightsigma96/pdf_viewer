@@ -424,16 +424,27 @@ export async function loadDocumentAnnotations(
 
   // Prefer the new library location, then fall back to the old My Drive root
   // folder so earlier saves remain available and can be migrated on next save.
-  let folder = library
-    ? await findDocumentFolder(accessToken, library.id, folderName)
-    : null;
+  let jsonFile: DriveFile | null = null;
 
-  if (!folder) {
-    folder = await findDocumentFolder(accessToken, 'root', folderName);
+  if (library) {
+    const libraryDocumentFolder = await findDocumentFolder(
+      accessToken,
+      library.id,
+      folderName,
+    );
+    if (libraryDocumentFolder) {
+      jsonFile = await findChildFile(accessToken, libraryDocumentFolder.id, 'annotations.json');
+    }
   }
-  if (!folder) return [];
 
-  const jsonFile = await findChildFile(accessToken, folder.id, 'annotations.json');
+  // Fall back to the previous root-level folder if the new library does not
+  // yet contain an annotation file for this PDF.
+  if (!jsonFile) {
+    const legacyFolder = await findDocumentFolder(accessToken, 'root', folderName);
+    if (legacyFolder) {
+      jsonFile = await findChildFile(accessToken, legacyFolder.id, 'annotations.json');
+    }
+  }
   if (!jsonFile) return [];
 
   const saved = await readJson<{
