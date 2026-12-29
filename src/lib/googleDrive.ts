@@ -417,15 +417,16 @@ export async function loadDocumentAnnotations(
 
   // Prefer the new library location, then fall back to the old My Drive root
   // folder so earlier saves remain available and can be migrated on next save.
-  const folder = library
+  let folder = library
     ? await findDocumentFolder(accessToken, library.id, folderName)
-    : await findDocumentFolder(accessToken, 'root', folderName)
-      ?? await findDocumentFolder(accessToken, 'root', folderName);
+    : null;
 
-  const resolvedFolder = folder ?? await findDocumentFolder(accessToken, 'root', folderName);
-  if (!resolvedFolder) return [];
+  if (!folder) {
+    folder = await findDocumentFolder(accessToken, 'root', folderName);
+  }
+  if (!folder) return [];
 
-  const jsonFile = await findChildFile(accessToken, resolvedFolder.id, 'annotations.json');
+  const jsonFile = await findChildFile(accessToken, folder.id, 'annotations.json');
   if (!jsonFile) return [];
 
   const saved = await readJson<{
