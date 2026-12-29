@@ -4,11 +4,20 @@ const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
 const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
+const LIBRARY_FOLDER_NAME = 'research_papers_pdfs';
 
 type DriveFile = {
   id: string;
   name: string;
   mimeType: string;
+  modifiedTime?: string;
+};
+
+export type SavedDriveDocument = {
+  folderId: string;
+  fileId: string;
+  name: string;
+  modifiedTime?: string;
 };
 
 type GoogleTokenResponse = {
@@ -111,21 +120,30 @@ function escapeDriveQuery(value: string): string {
   return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
 }
 
-async function findFile(
+async function listFiles(
   accessToken: string,
   query: string,
-): Promise<DriveFile | null> {
+): Promise<DriveFile[]> {
   const params = new URLSearchParams({
     q: query,
     spaces: 'drive',
     pageSize: '100',
-    fields: 'files(id,name,mimeType)',
+    orderBy: 'name',
+    fields: 'files(id,name,mimeType,modifiedTime)',
   });
   const result = await driveRequest<{ files?: DriveFile[] }>(
     accessToken,
     DRIVE_API + '/files?' + params.toString(),
   );
-  return result.files?.[0] ?? null;
+  return result.files ?? [];
+}
+
+async function findFile(
+  accessToken: string,
+  query: string,
+): Promise<DriveFile | null> {
+  const files = await listFiles(accessToken, query);
+  return files[0] ?? null;
 }
 
 function folderNameForPdf(fileName: string): string {
@@ -133,23 +151,52 @@ function folderNameForPdf(fileName: string): string {
   return withoutExtension || 'PDF Document';
 }
 
-async function findDocumentFolder(
-  accessToken: string,
-  folderName: string,
-): Promise<DriveFile | null> {
-  const escapedName = escapeDriveQuery(folderName);
+async function findLibraryFolder(accessToken: string): Promise<DriveFile | null> {
   return findFile(
     accessToken,
-    "name = '" + escapedName + "' and mimeType = '" +
+    "'root' in parents and name = '" + escapeDriveQuery(LIBRARY_FOLDER_NAME) +
+    "' and mimeType = '" + FOLDER_MIME_TYPE + "' and trashed = false",
+  );
+}
+
+async function ensureLibraryFolder(accessToken: string): Promise<DriveFile> {
+  const existing = await findLibraryFolder(accessToken);
+  if (existing) return existing;
+
+  return driveRequest<DriveFile>(
+    accessToken,
+    DRIVE_API + '/files?fields=id,name,mimeType',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({
+        name: LIBRARY_FOLDER_NAME,
+        mimeType: FOLDER_MIME_TYPE,
+        parents: ['root'],
+      }),
+    },
+  );
+}
+
+async function findDocumentFolder(
+  accessToken: string,
+  libraryFolderId: string,
+  folderName: string,
+): Promise<DriveFile | null> {
+  return findFile(
+    accessToken,
+    "'" + libraryFolderId + "' in parents and name = '" +
+    escapeDriveQuery(folderName) + "' and mimeType = '" +
     FOLDER_MIME_TYPE + "' and trashed = false",
   );
 }
 
 async function ensureDocumentFolder(
   accessToken: string,
+  libraryFolderId: string,
   folderName: string,
 ): Promise<DriveFile> {
-  const existing = await findDocumentFolder(accessToken, folderName);
+  const existing = await findDocumentFolder(accessToken, libraryFolderId, folderName);
   if (existing) return existing;
 
   return driveRequest<DriveFile>(
@@ -161,6 +208,7 @@ async function ensureDocumentFolder(
       body: JSON.stringify({
         name: folderName,
         mimeType: FOLDER_MIME_TYPE,
+        parents: [libraryFolderId],
       }),
     },
   );
@@ -171,18 +219,13 @@ async function findChildFile(
   folderId: string,
   fileName: string,
 ): Promise<DriveFile | null> {
-  const escapedName = escapeDriveQuery(fileName);
   return findFile(
     accessToken,
     "'" + folderId + "' in parents and name = '" +
-    escapedName + "' and trashed = false",
+    escapeDriveQuery(fileName) + "' and trashed = false",
   );
 }
 
-/**
- * Creates or replaces a file using a resumable upload session.
- * Resumable uploads are preferable for mobile connections and larger PDFs.
- */
 async function uploadOrReplaceFile(
   accessToken: string,
   folderId: string,
@@ -244,10 +287,7 @@ async function uploadOrReplaceFile(
   return JSON.parse(responseText) as DriveFile;
 }
 
-async function readJson<T>(
-  accessToken: string,
-  fileId: string,
-): Promise<T> {
+async function readJson<T>(accessToken: string, fileId: string): Promise<T> {
   const response = await fetch(
     DRIVE_API + '/files/' + encodeURIComponent(fileId) + '?alt=media',
     { headers: { Authorization: 'Bearer ' + accessToken } },
@@ -261,12 +301,93 @@ async function readJson<T>(
   return response.json() as Promise<T>;
 }
 
+async function downloadPdf(accessToken: string, file: DriveFile): Promise<File> {
+  const response = await fetch(
+    DRIVE_API + '/files/' + encodeURIComponent(file.id) + '?alt=media',
+    { headers: { Authorization: 'Bearer ' + accessToken } },
+  );
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error('Could not download ' + file.name + ' (' + response.status + '): ' + detail);
+  }
+
+  const blob = await response.blob();
+  return new File([blob], file.name, { type: 'application/pdf' });
+}
+
+async function listFolderContents(
+  accessToken: string,
+  folderId: string,
+): Promise<DriveFile[]> {
+  return listFiles(
+    accessToken,
+    "'" + folderId + "' in parents and trashed = false",
+  );
+}
+
+export async function listSavedDocuments(
+  accessToken: string,
+): Promise<SavedDriveDocument[]> {
+  const library = await findLibraryFolder(accessToken);
+  if (!library) return [];
+
+  const folders = await listFolderContents(accessToken, library.id);
+  const documentFolders = folders.filter(file => file.mimeType === FOLDER_MIME_TYPE);
+
+  const documents = await Promise.all(documentFolders.map(async folder => {
+    const contents = await listFolderContents(accessToken, folder.id);
+    const pdf = contents.find(file =>
+      file.mimeType === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf'),
+    );
+    if (!pdf) return null;
+
+    return {
+      folderId: folder.id,
+      fileId: pdf.id,
+      name: pdf.name,
+      modifiedTime: pdf.modifiedTime ?? folder.modifiedTime,
+    } satisfies SavedDriveDocument;
+  }));
+
+  return documents
+    .filter((document): document is SavedDriveDocument => document !== null)
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export async function loadDocumentFromDrive(
+  accessToken: string,
+  document: SavedDriveDocument,
+): Promise<{ file: File; annotations: Annotation[] }> {
+  const contents = await listFolderContents(accessToken, document.folderId);
+  const pdf = contents.find(file => file.id === document.fileId);
+  if (!pdf) throw new Error('The PDF no longer exists in its Drive folder.');
+
+  const annotationFile = contents.find(file => file.name === 'annotations.json');
+  const [file, saved] = await Promise.all([
+    downloadPdf(accessToken, pdf),
+    annotationFile
+      ? readJson<{ pdfName: string; annotations: Annotation[] }>(accessToken, annotationFile.id)
+      : Promise.resolve({ pdfName: pdf.name, annotations: [] as Annotation[] }),
+  ]);
+
+  if (saved.pdfName !== pdf.name || !Array.isArray(saved.annotations)) {
+    throw new Error('The annotation file does not match this PDF.');
+  }
+
+  return { file, annotations: saved.annotations };
+}
+
 export async function loadDocumentAnnotations(
   accessToken: string,
   pdfName: string,
 ): Promise<Annotation[]> {
+  const library = await findLibraryFolder(accessToken);
+  if (!library) return [];
+
   const folder = await findDocumentFolder(
     accessToken,
+    library.id,
     folderNameForPdf(pdfName),
   );
   if (!folder) return [];
@@ -292,8 +413,9 @@ export async function saveDocumentToDrive(
   pdf: File,
   annotations: Annotation[],
 ): Promise<string> {
+  const library = await ensureLibraryFolder(accessToken);
   const folderName = folderNameForPdf(pdf.name);
-  const folder = await ensureDocumentFolder(accessToken, folderName);
+  const folder = await ensureDocumentFolder(accessToken, library.id, folderName);
 
   const [existingPdf, existingAnnotations] = await Promise.all([
     findChildFile(accessToken, folder.id, pdf.name),
@@ -330,5 +452,5 @@ export async function saveDocumentToDrive(
     existingAnnotations?.id,
   );
 
-  return folderName;
+  return LIBRARY_FOLDER_NAME + '/' + folderName;
 }
