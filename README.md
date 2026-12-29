@@ -59,8 +59,9 @@ My Drive/
 
 - **Open PDF** selects a local file from the device.
 - **Save** creates or updates the PDF folder, uploads/replaces the original PDF, and uploads/replaces `annotations.json`.
-- **Load from Drive** lists PDFs already saved in `research_papers_pdfs` and opens the selected PDF with its annotations.
-- When Drive is connected, opening a local PDF also checks the matching folder and restores its saved annotations.
+- **Load from Drive** lists PDFs saved in `research_papers_pdfs` and opens the selected PDF with its annotations.
+- PDFs saved by the previous version directly under `My Drive/<pdf-name>/` are also discoverable. Their next save copies them into `research_papers_pdfs`; the old folder is left untouched.
+- When Drive is connected, opening a local PDF checks the new library and then the previous folder layout for saved annotations.
 
 The per-document folder name is derived from the PDF filename without the `.pdf` extension. Files with identical names are treated as the same document in this initial implementation.
 
