@@ -3,59 +3,65 @@ import type { Annotation } from '../types';
 const DRIVE_API = 'https://www.googleapis.com/drive/v3';
 const UPLOAD_API = 'https://www.googleapis.com/upload/drive/v3';
 const DRIVE_SCOPE = 'https://www.googleapis.com/auth/drive.file';
-const DATA_FOLDER = 'PDF Reader Data';
+const FOLDER_MIME_TYPE = 'application/vnd.google-apps.folder';
 
-type PickerFile = { id: string; name: string; mimeType?: string };
-type GoogleTokenResponse = { access_token?: string; error?: string; error_description?: string };
+type DriveFile = {
+  id: string;
+  name: string;
+  mimeType: string;
+};
+
+type GoogleTokenResponse = {
+  access_token?: string;
+  error?: string;
+  error_description?: string;
+};
 
 declare global {
   interface Window {
     google?: any;
-    gapi?: any;
   }
 }
 
-function getConfig() {
-  return {
-    clientId: import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined,
-    apiKey: import.meta.env.VITE_GOOGLE_API_KEY as string | undefined,
-    appId: import.meta.env.VITE_GOOGLE_APP_ID as string | undefined,
-  };
+function getClientId(): string | undefined {
+  return import.meta.env.VITE_GOOGLE_CLIENT_ID as string | undefined;
 }
 
 function loadScript(src: string, id: string): Promise<void> {
   const existing = document.getElementById(id) as HTMLScriptElement | null;
   if (existing?.dataset.loaded === 'true') return Promise.resolve();
+
   if (existing) {
     return new Promise((resolve, reject) => {
       existing.addEventListener('load', () => resolve(), { once: true });
       existing.addEventListener('error', () => reject(new Error('Could not load ' + src)), { once: true });
     });
   }
+
   return new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.id = id;
     script.src = src;
     script.async = true;
     script.defer = true;
-    script.onload = () => { script.dataset.loaded = 'true'; resolve(); };
+    script.onload = () => {
+      script.dataset.loaded = 'true';
+      resolve();
+    };
     script.onerror = () => reject(new Error('Could not load ' + src));
     document.head.appendChild(script);
   });
 }
 
-async function loadGoogleLibraries() {
-  await Promise.all([
-    loadScript('https://accounts.google.com/gsi/client', 'google-identity-services'),
-    loadScript('https://apis.google.com/js/api.js', 'google-api-client'),
-  ]);
-  await new Promise<void>((resolve) => window.gapi.load('picker', resolve));
+async function loadGoogleIdentity(): Promise<void> {
+  await loadScript('https://accounts.google.com/gsi/client', 'google-identity-services');
 }
 
 export async function connectGoogle(): Promise<string> {
-  const { clientId } = getConfig();
+  const clientId = getClientId();
   if (!clientId) throw new Error('Set VITE_GOOGLE_CLIENT_ID in your .env file.');
-  await loadGoogleLibraries();
+
+  await loadGoogleIdentity();
 
   return new Promise((resolve, reject) => {
     const client = window.google.accounts.oauth2.initTokenClient({
@@ -68,131 +74,261 @@ export async function connectGoogle(): Promise<string> {
           resolve(result.access_token);
         }
       },
-      error_callback: (error: { message?: string }) => reject(new Error(error.message || 'Google sign-in failed.')),
+      error_callback: (error: { message?: string }) => {
+        reject(new Error(error.message || 'Google sign-in failed.'));
+      },
     });
+
     client.requestAccessToken({ prompt: 'consent' });
   });
 }
 
-export async function pickPdfFromDrive(accessToken: string): Promise<PickerFile | null> {
-  const { apiKey, appId } = getConfig();
-  if (!apiKey || !appId) throw new Error('Set VITE_GOOGLE_API_KEY and VITE_GOOGLE_APP_ID in .env.');
-  await loadGoogleLibraries();
-
-  return new Promise((resolve, reject) => {
-    const picker = new window.google.picker.PickerBuilder()
-      .setAppId(appId)
-      .setOAuthToken(accessToken)
-      .setDeveloperKey(apiKey)
-      .setOrigin(window.location.protocol + '//' + window.location.host)
-      .addView(new window.google.picker.DocsView(window.google.picker.ViewId.DOCS).setMimeTypes('application/pdf').setIncludeFolders(false))
-      .setTitle('Choose a PDF from Google Drive')
-      .setCallback((data: any) => {
-        if (data.action === window.google.picker.Action.CANCEL) resolve(null);
-        if (data.action === window.google.picker.Action.PICKED) {
-          const file = data.docs?.[0] as PickerFile | undefined;
-          resolve(file ?? null);
-        }
-      })
-      .build();
-    try {
-      picker.setVisible(true);
-    } catch (error) {
-      reject(error instanceof Error ? error : new Error('Could not open Google Picker.'));
-    }
-  });
-}
-
-async function driveRequest<T>(accessToken: string, url: string, init: RequestInit = {}): Promise<T> {
+async function driveRequest<T>(
+  accessToken: string,
+  url: string,
+  init: RequestInit = {},
+): Promise<T> {
   const response = await fetch(url, {
     ...init,
-    headers: { Authorization: 'Bearer ' + accessToken, ...(init.headers ?? {}) },
+    headers: {
+      Authorization: 'Bearer ' + accessToken,
+      ...(init.headers ?? {}),
+    },
   });
+
+  const responseText = await response.text();
   if (!response.ok) {
-    const detail = await response.text();
-    throw new Error('Google Drive API (' + response.status + '): ' + (detail || response.statusText));
+    throw new Error(
+      'Google Drive API (' + response.status + '): ' +
+      (responseText || response.statusText),
+    );
   }
-  if (response.status === 204) return undefined as T;
-  return response.json() as Promise<T>;
+
+  return (responseText ? JSON.parse(responseText) : undefined) as T;
 }
 
-type DriveFile = { id: string; name: string; mimeType: string };
+function escapeDriveQuery(value: string): string {
+  return value.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+}
 
-async function findFile(accessToken: string, q: string): Promise<DriveFile | null> {
-  const url = DRIVE_API + '/files?q=' + encodeURIComponent(q) + '&spaces=drive&pageSize=10&fields=files(id,name,mimeType)';
-  const result = await driveRequest<{ files?: DriveFile[] }>(accessToken, url);
+async function findFile(
+  accessToken: string,
+  query: string,
+): Promise<DriveFile | null> {
+  const params = new URLSearchParams({
+    q: query,
+    spaces: 'drive',
+    pageSize: '100',
+    fields: 'files(id,name,mimeType)',
+  });
+  const result = await driveRequest<{ files?: DriveFile[] }>(
+    accessToken,
+    DRIVE_API + '/files?' + params.toString(),
+  );
   return result.files?.[0] ?? null;
 }
 
-async function ensureDataFolder(accessToken: string): Promise<string> {
-  const escaped = DATA_FOLDER.replace(/'/g, "\\'");
-  const existing = await findFile(accessToken, "name = '" + escaped + "' and mimeType = 'application/vnd.google-apps.folder' and trashed = false");
-  if (existing) return existing.id;
-  const created = await driveRequest<{ id: string }>(accessToken, DRIVE_API + '/files?fields=id', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: DATA_FOLDER, mimeType: 'application/vnd.google-apps.folder' }),
-  });
-  return created.id;
+function folderNameForPdf(fileName: string): string {
+  const withoutExtension = fileName.replace(/\\.pdf$/i, '').trim();
+  return withoutExtension || 'PDF Document';
 }
 
-async function readJson<T>(accessToken: string, fileId: string): Promise<T> {
-  const response = await fetch(DRIVE_API + '/files/' + encodeURIComponent(fileId) + '?alt=media', {
-    headers: { Authorization: 'Bearer ' + accessToken },
+async function findDocumentFolder(
+  accessToken: string,
+  folderName: string,
+): Promise<DriveFile | null> {
+  const escapedName = escapeDriveQuery(folderName);
+  return findFile(
+    accessToken,
+    "name = '" + escapedName + "' and mimeType = '" +
+    FOLDER_MIME_TYPE + "' and trashed = false",
+  );
+}
+
+async function ensureDocumentFolder(
+  accessToken: string,
+  folderName: string,
+): Promise<DriveFile> {
+  const existing = await findDocumentFolder(accessToken, folderName);
+  if (existing) return existing;
+
+  return driveRequest<DriveFile>(
+    accessToken,
+    DRIVE_API + '/files?fields=id,name,mimeType',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
+      body: JSON.stringify({
+        name: folderName,
+        mimeType: FOLDER_MIME_TYPE,
+      }),
+    },
+  );
+}
+
+async function findChildFile(
+  accessToken: string,
+  folderId: string,
+  fileName: string,
+): Promise<DriveFile | null> {
+  const escapedName = escapeDriveQuery(fileName);
+  return findFile(
+    accessToken,
+    "'" + folderId + "' in parents and name = '" +
+    escapedName + "' and trashed = false",
+  );
+}
+
+/**
+ * Creates or replaces a file using a resumable upload session.
+ * Resumable uploads are preferable for mobile connections and larger PDFs.
+ */
+async function uploadOrReplaceFile(
+  accessToken: string,
+  folderId: string,
+  fileName: string,
+  content: Blob,
+  mimeType: string,
+  existingFileId?: string,
+): Promise<DriveFile> {
+  const isUpdate = Boolean(existingFileId);
+  const endpoint = isUpdate
+    ? UPLOAD_API + '/files/' + encodeURIComponent(existingFileId!) + '?uploadType=resumable&fields=id,name,mimeType'
+    : UPLOAD_API + '/files?uploadType=resumable&fields=id,name,mimeType';
+
+  const metadata = isUpdate
+    ? {}
+    : { name: fileName, mimeType, parents: [folderId] };
+
+  const sessionResponse = await fetch(endpoint, {
+    method: isUpdate ? 'PATCH' : 'POST',
+    headers: {
+      Authorization: 'Bearer ' + accessToken,
+      'Content-Type': 'application/json; charset=UTF-8',
+      'X-Upload-Content-Type': mimeType,
+      'X-Upload-Content-Length': String(content.size),
+    },
+    body: JSON.stringify(metadata),
   });
-  if (!response.ok) throw new Error('Could not read annotations from Google Drive (' + response.status + ').');
+
+  if (!sessionResponse.ok) {
+    const detail = await sessionResponse.text();
+    throw new Error(
+      'Could not start Drive upload (' + sessionResponse.status + '): ' +
+      (detail || sessionResponse.statusText),
+    );
+  }
+
+  const uploadUrl = sessionResponse.headers.get('Location');
+  if (!uploadUrl) {
+    throw new Error('Google Drive did not return a resumable upload URL.');
+  }
+
+  const uploadResponse = await fetch(uploadUrl, {
+    method: 'PUT',
+    headers: {
+      Authorization: 'Bearer ' + accessToken,
+      'Content-Type': mimeType,
+    },
+    body: content,
+  });
+
+  const responseText = await uploadResponse.text();
+  if (!uploadResponse.ok) {
+    throw new Error(
+      'Could not upload ' + fileName + ' (' + uploadResponse.status + '): ' +
+      (responseText || uploadResponse.statusText),
+    );
+  }
+
+  return JSON.parse(responseText) as DriveFile;
+}
+
+async function readJson<T>(
+  accessToken: string,
+  fileId: string,
+): Promise<T> {
+  const response = await fetch(
+    DRIVE_API + '/files/' + encodeURIComponent(fileId) + '?alt=media',
+    { headers: { Authorization: 'Bearer ' + accessToken } },
+  );
+
+  if (!response.ok) {
+    const detail = await response.text();
+    throw new Error('Could not read Drive JSON (' + response.status + '): ' + detail);
+  }
+
   return response.json() as Promise<T>;
 }
 
-async function writeJson(accessToken: string, folderId: string, name: string, value: unknown): Promise<void> {
-  const escaped = name.replace(/'/g, "\\'");
-  const existing = await findFile(accessToken, "'" + folderId + "' in parents and name = '" + escaped + "' and trashed = false");
-  if (existing) {
-    await driveRequest<unknown>(accessToken, UPLOAD_API + '/files/' + encodeURIComponent(existing.id) + '?uploadType=media', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json; charset=UTF-8' },
-      body: JSON.stringify(value),
-    });
-    return;
+export async function loadDocumentAnnotations(
+  accessToken: string,
+  pdfName: string,
+): Promise<Annotation[]> {
+  const folder = await findDocumentFolder(
+    accessToken,
+    folderNameForPdf(pdfName),
+  );
+  if (!folder) return [];
+
+  const jsonFile = await findChildFile(accessToken, folder.id, 'annotations.json');
+  if (!jsonFile) return [];
+
+  const saved = await readJson<{
+    version: number;
+    pdfName: string;
+    annotations: Annotation[];
+  }>(accessToken, jsonFile.id);
+
+  if (saved.pdfName !== pdfName || !Array.isArray(saved.annotations)) {
+    return [];
   }
 
-  const boundary = 'margin_' + crypto.randomUUID().replace(/-/g, '');
-  const metadata = { name, mimeType: 'application/json', parents: [folderId] };
-  const body = [
-    '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(metadata),
-    '--' + boundary, 'Content-Type: application/json; charset=UTF-8', '', JSON.stringify(value),
-    '--' + boundary + '--', '',
-  ].join('\r\n');
-  await driveRequest<unknown>(accessToken, UPLOAD_API + '/files?uploadType=multipart', {
-    method: 'POST',
-    headers: { 'Content-Type': 'multipart/related; boundary=' + boundary },
-    body,
-  });
+  return saved.annotations;
 }
 
-export async function getDrivePdf(accessToken: string, fileId: string): Promise<Uint8Array> {
-  const response = await fetch(DRIVE_API + '/files/' + encodeURIComponent(fileId) + '?alt=media', {
-    headers: { Authorization: 'Bearer ' + accessToken },
-  });
-  if (!response.ok) throw new Error('Could not download PDF from Drive (' + response.status + ').');
-  return new Uint8Array(await response.arrayBuffer());
-}
+export async function saveDocumentToDrive(
+  accessToken: string,
+  pdf: File,
+  annotations: Annotation[],
+): Promise<string> {
+  const folderName = folderNameForPdf(pdf.name);
+  const folder = await ensureDocumentFolder(accessToken, folderName);
 
-export async function loadAnnotations(accessToken: string, documentId: string): Promise<Annotation[]> {
-  const folderId = await ensureDataFolder(accessToken);
-  const file = await findFile(accessToken, "'" + folderId + "' in parents and name = 'annotations-" + documentId + ".json' and trashed = false");
-  if (!file) return [];
-  const data = await readJson<{ documentId: string; annotations: Annotation[] }>(accessToken, file.id);
-  if (data.documentId !== documentId || !Array.isArray(data.annotations)) return [];
-  return data.annotations;
-}
+  const [existingPdf, existingAnnotations] = await Promise.all([
+    findChildFile(accessToken, folder.id, pdf.name),
+    findChildFile(accessToken, folder.id, 'annotations.json'),
+  ]);
 
-export async function saveAnnotations(accessToken: string, documentId: string, annotations: Annotation[]): Promise<void> {
-  const folderId = await ensureDataFolder(accessToken);
-  await writeJson(accessToken, folderId, 'annotations-' + documentId + '.json', {
+  const annotationData = {
     version: 1,
-    documentId,
+    pdfName: pdf.name,
+    pdfSize: pdf.size,
     updatedAt: new Date().toISOString(),
     annotations,
-  });
+  };
+  const annotationBlob = new Blob(
+    [JSON.stringify(annotationData, null, 2)],
+    { type: 'application/json' },
+  );
+
+  await uploadOrReplaceFile(
+    accessToken,
+    folder.id,
+    pdf.name,
+    pdf,
+    pdf.type || 'application/pdf',
+    existingPdf?.id,
+  );
+
+  await uploadOrReplaceFile(
+    accessToken,
+    folder.id,
+    'annotations.json',
+    annotationBlob,
+    'application/json',
+    existingAnnotations?.id,
+  );
+
+  return folderName;
 }
