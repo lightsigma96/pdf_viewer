@@ -43,6 +43,9 @@ button:disabled { opacity: .45; cursor: not-allowed; }
 .reader-controls { margin-left: auto; display: flex; align-items: center; gap: 5px; font-size: 11px; color: #73766a; }
 .icon-button { display: inline-grid; place-items: center; min-width: 29px; height: 29px; border: 1px solid transparent; border-radius: 6px; color: #65685d; background: transparent; }
 .icon-button:hover { background: #eeede5; border-color: #e5e3da; }
+.save-drive-button { display: inline-flex; align-items: center; justify-content: center; gap: 4px; padding: 0 7px; color: var(--olive-dark); }
+.save-drive-button span { font-size: 10px; font-weight: 700; }
+.save-drive-button:disabled { opacity: .45; cursor: wait; }
 .pdf-scroll { flex: 1; overflow: auto; padding: 26px 20px 70px; }
 .pdf-scroll > .react-pdf__Document { display: flex; flex-direction: column; align-items: center; gap: 26px; }
 .page-shell { position: relative; padding-bottom: 20px; }
