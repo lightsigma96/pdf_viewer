@@ -166,10 +166,23 @@ export default function App() {
       // Connecting here as well makes Save to Drive a one-step operation
       // for users who have not authorized Google yet.
       const accessToken = token || await connectGoogle();
-      if (!token) setToken(accessToken);
+      if (!token) {
+        setToken(accessToken);
 
-      const folderName = await saveDocumentToDrive(accessToken, doc.file, annotations);
-      setStatus('Saved PDF and annotations to Drive / ' + folderName);
+        // If authorization happens only when Save is pressed, preserve any
+        // annotations that were already backed up for this PDF.
+        const saved = await loadDocumentAnnotations(accessToken, doc.name);
+        const merged = new Map(saved.map(annotation => [annotation.id, annotation]));
+        annotations.forEach(annotation => merged.set(annotation.id, annotation));
+        const annotationsToSave = Array.from(merged.values());
+        setAnnotations(annotationsToSave);
+
+        const folderName = await saveDocumentToDrive(accessToken, doc.file, annotationsToSave);
+        setStatus('Saved PDF and annotations to Drive / ' + folderName);
+      } else {
+        const folderName = await saveDocumentToDrive(accessToken, doc.file, annotations);
+        setStatus('Saved PDF and annotations to Drive / ' + folderName);
+      }
     } catch (e) {
       setStatus('Save to Drive failed');
       setError(e instanceof Error ? e.message : 'Could not save the PDF and annotations to Drive.');
