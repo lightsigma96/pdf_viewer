@@ -308,3 +308,299 @@ button:disabled { opacity: .45; cursor: not-allowed; }
     padding-bottom: max(12px, env(safe-area-inset-bottom));
   }
 }
+
+
+/* Dark theme: keep the PDF page itself unchanged, but darken the workspace
+   and every annotation/notes surface around it. */
+.app[data-theme="dark"] {
+  --ink: #edf0e8;
+  --muted: #a2a99d;
+  --line: #343a34;
+  --paper: #202520;
+  --olive: #b0b98a;
+  --olive-dark: #77845c;
+  color: #edf0e8;
+  background: #151a16;
+}
+
+.app[data-theme="dark"] .topbar,
+.app[data-theme="dark"] .reader-bar,
+.app[data-theme="dark"] .notes-panel,
+.app[data-theme="dark"] .drive-library-dialog {
+  background: #202520;
+  border-color: #343a34;
+}
+
+.app[data-theme="dark"] .reader,
+.app[data-theme="dark"] .workspace,
+.app[data-theme="dark"] .pdf-scroll {
+  background: #171c18;
+}
+
+.app[data-theme="dark"] .brand {
+  color: #f0f2eb;
+}
+
+.app[data-theme="dark"] .brand small,
+.app[data-theme="dark"] .doc-source {
+  color: #9ca597;
+}
+
+.app[data-theme="dark"] .button.secondary {
+  color: #e6eadf;
+  background: #2a312b;
+  border-color: #414a40;
+}
+
+.app[data-theme="dark"] .button.secondary:hover {
+  background: #343d34;
+  border-color: #59664f;
+}
+
+.app[data-theme="dark"] .button.primary {
+  color: #11170f;
+  background: #a9b68a;
+}
+
+.app[data-theme="dark"] .button.primary:hover {
+  background: #bdc99f;
+}
+
+.app[data-theme="dark"] .connected {
+  color: #b8d49f;
+}
+
+.app[data-theme="dark"] .reader-controls {
+  color: #d1d7cb;
+}
+
+.app[data-theme="dark"] .icon-button {
+  color: #d5dccf;
+}
+
+.app[data-theme="dark"] .icon-button:hover {
+  background: #343d34;
+  border-color: #4a5548;
+}
+
+.app[data-theme="dark"] .save-drive-button {
+  color: #c5d5a7;
+}
+
+.app[data-theme="dark"] .welcome {
+  color: #b4c18f;
+}
+
+.app[data-theme="dark"] .welcome h1 {
+  color: #f1f2ed;
+}
+
+.app[data-theme="dark"] .welcome h1 em {
+  color: #b4c18f;
+}
+
+.app[data-theme="dark"] .welcome .eyebrow,
+.app[data-theme="dark"] .welcome > p:last-child {
+  color: #a3ac9d;
+}
+
+.app[data-theme="dark"] .notes-panel {
+  color: #edf0e8;
+}
+
+.app[data-theme="dark"] .panel-heading {
+  border-color: #343a34;
+}
+
+.app[data-theme="dark"] .panel-heading small,
+.app[data-theme="dark"] .annotation-card small {
+  color: #a3ad9d;
+}
+
+.app[data-theme="dark"] .panel-heading h2 {
+  color: #f0f2eb;
+}
+
+.app[data-theme="dark"] .panel-heading h2 span {
+  color: #e1e8d7;
+  background: #394335;
+}
+
+.app[data-theme="dark"] .search {
+  color: #f0f2eb;
+  background: #171d18;
+  border-color: #414a40;
+}
+
+.app[data-theme="dark"] .search::placeholder {
+  color: #929b8f;
+}
+
+.app[data-theme="dark"] .search:focus {
+  border-color: #8c9b6c;
+}
+
+.app[data-theme="dark"] .annotation-card {
+  color: #e9eee3;
+  background: #252c26;
+  border-color: #3c453c;
+}
+
+.app[data-theme="dark"] .annotation-card:hover {
+  background: #303a30;
+  border-color: #657355;
+}
+
+.app[data-theme="dark"] .annotation-card p {
+  color: #edf0e8;
+}
+
+.app[data-theme="dark"] .annotation-card div {
+  color: #bdc7b8;
+}
+
+.app[data-theme="dark"] .empty,
+.app[data-theme="dark"] .panel-footer {
+  color: #a4ada0;
+}
+
+.app[data-theme="dark"] .panel-footer {
+  border-color: #343a34;
+}
+
+.app[data-theme="dark"] .panel-footer button {
+  color: #c2d4a0;
+}
+
+/* Selection toolbar and both note editors must remain readable in dark mode. */
+.app[data-theme="dark"] .selection-tools,
+.app[data-theme="dark"] .composer,
+.app[data-theme="dark"] .note-popup {
+  color: #f1f3ed;
+  background: #252d27;
+  border-color: #485347;
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .48);
+}
+
+.app[data-theme="dark"] .selection-tools button {
+  color: #edf0e8;
+}
+
+.app[data-theme="dark"] .selection-tools button:hover {
+  background: #394439;
+}
+
+.app[data-theme="dark"] .selection-tools .close-selection,
+.app[data-theme="dark"] .popup-title button {
+  color: #c0c9bb;
+}
+
+.app[data-theme="dark"] .composer textarea,
+.app[data-theme="dark"] .note-popup textarea {
+  color: #f2f4ee;
+  background: #171e19;
+  border-color: #485347;
+  caret-color: #f2f4ee;
+}
+
+.app[data-theme="dark"] .composer textarea::placeholder,
+.app[data-theme="dark"] .note-popup textarea::placeholder {
+  color: #98a294;
+}
+
+.app[data-theme="dark"] .composer .quoted,
+.app[data-theme="dark"] .note-popup .quoted {
+  color: #c5d4a8;
+}
+
+.app[data-theme="dark"] .popup-title {
+  color: #c5d4a8;
+}
+
+.app[data-theme="dark"] .popup-actions .danger {
+  color: #f0a49a;
+}
+
+.app[data-theme="dark"] .statusbar {
+  color: #9ca698;
+  background: #202520;
+  border-color: #343a34;
+}
+
+.app[data-theme="dark"] .busy {
+  color: #f2f4ee;
+  background: #45513e;
+}
+
+.app[data-theme="dark"] .drive-library-heading {
+  border-color: #343a34;
+}
+
+.app[data-theme="dark"] .drive-library-heading h2 {
+  color: #f0f2eb;
+}
+
+.app[data-theme="dark"] .drive-library-heading small,
+.app[data-theme="dark"] .drive-library-footer,
+.app[data-theme="dark"] .drive-document-details small {
+  color: #a2ac9e;
+}
+
+.app[data-theme="dark"] .drive-document-row {
+  color: #edf0e8;
+}
+
+.app[data-theme="dark"] .drive-document-row:hover,
+.app[data-theme="dark"] .drive-document-row:focus-visible {
+  background: #303a30;
+}
+
+.app[data-theme="dark"] .drive-document-icon {
+  background: #171e19;
+  border-color: #465144;
+  color: #c0d19f;
+}
+
+.app[data-theme="dark"] .drive-document-details strong {
+  color: #edf0e8;
+}
+
+.app[data-theme="dark"] .drive-document-row > svg,
+.app[data-theme="dark"] .drive-library-empty > svg {
+  color: #bdcf9c;
+}
+
+.app[data-theme="dark"] .drive-library-empty {
+  color: #a7b1a2;
+}
+
+.app[data-theme="dark"] .drive-library-empty strong {
+  color: #edf0e8;
+}
+
+.app[data-theme="dark"] .drive-library-footer {
+  border-color: #343a34;
+}
+
+/* Leave the document canvas white: this changes the reader chrome, not the
+   source PDF's actual colors or text. */
+.app[data-theme="dark"] .page-inner {
+  background: #fff;
+  box-shadow: 0 3px 22px rgba(0, 0, 0, .45);
+}
+
+.app[data-theme="dark"] .page-number {
+  color: #a2aa9b;
+}
+
+.app[data-theme="dark"] .error {
+  color: #ffd9d3;
+  background: #442b29;
+  border-color: #75443e;
+}
+
+@media (max-width: 650px) {
+  .app[data-theme="dark"] .topbar {
+    background: #202520;
+  }
+}
