@@ -49,6 +49,10 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
+    const themeColor = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
+    if (themeColor) {
+      themeColor.content = theme === 'dark' ? '#151a16' : '#f7f7f5';
+    }
     try {
       window.localStorage.setItem('margin-theme', theme);
     } catch {
