@@ -582,11 +582,16 @@ button:disabled { opacity: .45; cursor: not-allowed; }
   border-color: #343a34;
 }
 
-/* Leave the document canvas white: this changes the reader chrome, not the
-   source PDF's actual colors or text. */
+/* Dark reading mode: invert the rendered PDF canvas so paper becomes dark
+   and printed text becomes light. Keep the page overlays (highlights and note
+   popups) outside the filter so their colors and controls remain usable. */
 .app[data-theme="dark"] .page-inner {
-  background: #fff;
-  box-shadow: 0 3px 22px rgba(0, 0, 0, .45);
+  background: #202520;
+  box-shadow: 0 3px 22px rgba(0, 0, 0, .55);
+}
+
+.app[data-theme="dark"] .page-inner .react-pdf__Page canvas {
+  filter: invert(.9) hue-rotate(180deg);
 }
 
 .app[data-theme="dark"] .page-number {
