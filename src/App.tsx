@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Document, Page, pdfjs } from 'react-pdf';
-import { BookOpen, ChevronLeft, ChevronRight, Cloud, CloudUpload, FileUp, FolderOpen, Highlighter, MessageSquare, X } from 'lucide-react';
+import { BookOpen, ChevronLeft, ChevronRight, Cloud, CloudUpload, FileUp, FolderOpen, Highlighter, MessageSquare, Moon, Sun, X } from 'lucide-react';
 import {
   connectGoogle,
   listSavedDocuments,
@@ -39,6 +39,22 @@ export default function App() {
   const [error, setError] = useState('');
   const [query, setQuery] = useState('');
   const [isTouchDevice, setIsTouchDevice] = useState(false);
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      return window.localStorage.getItem('margin-theme') === 'dark' ? 'dark' : 'light';
+    } catch {
+      return 'light';
+    }
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem('margin-theme', theme);
+    } catch {
+      // Theme still works for this session when browser storage is unavailable.
+    }
+  }, [theme]);
 
   useEffect(() => {
     // Prefer input capabilities over user-agent sniffing: this detects Android
@@ -393,10 +409,19 @@ export default function App() {
   );
 
   return (
-    <div className={isTouchDevice ? "app touch-device" : "app"}>
+    <div className={(isTouchDevice ? "app touch-device" : "app") + (theme === "dark" ? " theme-dark" : "")} data-theme={theme}>
       <header className="topbar">
         <div className="brand"><span className="brand-icon"><BookOpen size={19} /></span><span>margin<span className="brand-dot">.</span><small>PERSONAL RESEARCH LIBRARY</small></span></div>
         <div className="top-actions">
+          <button
+            className="button secondary theme-toggle"
+            onClick={() => setTheme(current => current === 'dark' ? 'light' : 'dark')}
+            title={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+            aria-label={theme === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'}
+          >
+            {theme === 'dark' ? <Sun size={15} /> : <Moon size={15} />}
+            <span>{theme === 'dark' ? 'Light' : 'Dark'}</span>
+          </button>
           {token ? <span className="connected"><Cloud size={15} /> Drive connected</span> :
             <button className="button secondary" onClick={connect} disabled={busy}><Cloud size={15} /> Connect Drive</button>}
           <button className="button secondary" onClick={() => void openDriveLibrary()} disabled={busy}><FolderOpen size={15} /> Load from Drive</button>
