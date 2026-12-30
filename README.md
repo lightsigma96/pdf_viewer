@@ -11,6 +11,7 @@ A personal, browser-based PDF reader. PDFs can be opened from the device or from
 - Attach notes to selected passages and edit them from an inline popup.
 - Save the original PDF and all annotations to Google Drive.
 - Search annotations.
+- Switch between light and dark themes; the preference is remembered in the browser.
 - Responsive layout for desktop and mobile browsers.
 
 ## Run locally
